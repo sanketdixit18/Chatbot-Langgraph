@@ -1,547 +1,468 @@
-# """
-# Core chatbot logic — refactored (not rewritten) from chatbot.ipynb.
-
-# Original notebook implementation preserved as-is:
-# - Model: ChatGroq("openai/gpt-oss-120b", temperature=0)
-# - State: TypedDict with a single `messages` field using add_messages
-# - Graph: single `chat_node` wired START -> chat_node -> END
-# - Checkpointer: InMemorySaver, addressed via {"configurable": {"thread_id": ...}}
-
-# The only change made here is wrapping this logic in functions so a UI
-# (app.py) can import and call it. No model, prompt, or graph behavior
-# was altered.
-# """
-# import os
-# from typing import Annotated, TypedDict
-
-# from dotenv import load_dotenv
-# from langchain_core.messages import BaseMessage, HumanMessage
-# # from langchain_google_genai import ChatGoogleGenerativeAI
-# from langchain_groq import ChatGroq
-# from langgraph.checkpoint.sqlite import SqliteSaver
-# from langgraph.graph import END, START, StateGraph
-# from langgraph.graph.message import add_messages
-# import time
-# import sqlite3
-
-# load_dotenv()
-
-# if not os.getenv("GROQ_API_KEY"):
-#     raise EnvironmentError(
-#         "GROQ_API_KEY is not set. Copy .env.example to .env and add your key."
-#     )
-
-# # --- from the notebook: model ---
-# llm = ChatGroq(
-#     model="openai/gpt-oss-120b",
-#     temperature=0,
-# )
-
-
-# # --- from the notebook: state definition ---
-# class ChatState(TypedDict):
-#     """Conversation state: a running list of messages, merged via add_messages."""
-
-#     messages: Annotated[list[BaseMessage], add_messages]
-
-
-# # --- from the notebook: the single graph node ---
-# def chat_node(state: ChatState) -> dict:
-#     """Send the current message history to the LLM and return its reply."""
-#     messages = state["messages"]
-#     response = llm.invoke(messages)
-#     return {"messages": [response]}
-
-
-# # def build_chatbot():
-# #     """Compile the LangGraph chatbot graph with an in-memory checkpointer.
-
-# #     Same graph shape as the notebook: START -> chat_node -> END,
-# #     compiled with an InMemorySaver checkpointer for per-thread memory.
-# #     """
-# #     conn=sqlite3.connect(database='chatbot.db',check_same_thread=False)
-# #     checkpointer = SqliteSaver(conn=conn)
-# #     graph = StateGraph(ChatState)
-
-# #     graph.add_node("chat_node", chat_node)
-# #     graph.add_edge(START, "chat_node")
-# #     graph.add_edge("chat_node", END)
-
-# #     return graph.compile(checkpointer=checkpointer)
-
-# def build_chatbot():
-#     global checkpointer
-
-#     conn = sqlite3.connect(
-#         database="chatbot.db",
-#         check_same_thread=False
-#     )
-
-#     checkpointer = SqliteSaver(conn=conn)
-
-#     graph = StateGraph(ChatState)
-
-#     graph.add_node("chat_node", chat_node)
-#     graph.add_edge(START, "chat_node")
-#     graph.add_edge("chat_node", END)
-
-#     return graph.compile(checkpointer=checkpointer)
-
-
-# # Singleton compiled graph, reused across requests so thread memory persists
-# # for the lifetime of the Streamlit process.
-# chatbot = build_chatbot()
-
-
-# # def get_ai_response(user_message: str, thread_id: str) -> str:
-# #     """
-# #     Send a user message to the chatbot for a given conversation thread
-# #     and return the AI's text response.
-
-# #     This mirrors the notebook's invoke pattern exactly:
-# #         chatbot.invoke({"messages": [HumanMessage(...)]}, config=config)
-# #     """
-# #     config = {"configurable": {"thread_id": thread_id}}
-# #     result = chatbot.invoke(
-# #         {"messages": [HumanMessage(content=user_message)]},
-# #         config=config,
-# #     )
-# #     return result["messages"][-1].content
-
-# # def stream_ai_response(user_message: str, thread_id: str):
-# #     """
-# #     Stream the AI response token-by-token for a given conversation thread.
-# #     """
-
-# #     config = {
-# #         "configurable": {
-# #             "thread_id": thread_id
-# #         }
-# #     }
-
-# #     for message, metadata in chatbot.stream(
-# #         {
-# #             "messages": [
-# #                 HumanMessage(content=user_message)
-# #             ]
-# #         },
-# #         config=config,
-# #         stream_mode="messages"
-# #     ):
-# #         # Only stream AI-generated content
-# #         if message.content:
-# #             yield message.content
-
-
-# def get_config(thread_id: str):
-#     return {
-#         "configurable": {
-#             "thread_id": thread_id
-#         },
-#         "metadata": {
-#             "thread_id": thread_id
-#         },
-#         "run_name": "chat_turn"
-#     }
-
-
-# def stream_ai_response(user_message: str, thread_id: str):
-
-#     config = get_config(thread_id)
-
-#     buffer = ""
-#     last_flush = time.time()
-
-#     for message, metadata in chatbot.stream(
-#         {
-#             "messages": [
-#                 HumanMessage(content=user_message)
-#             ]
-#         },
-#         config=config,
-#         stream_mode="messages",
-#     ):
-
-#         if not message.content:
-#             continue
-
-#         buffer += message.content
-
-#         if time.time() - last_flush >= 0.03:
-#             yield buffer
-#             buffer = ""
-#             last_flush = time.time()
-
-#     if buffer:
-#         yield buffer
-
-
-
-# # def stream_ai_response(user_message: str, thread_id: str):
-# #     config = {
-# #         "configurable": {
-# #             "thread_id": thread_id
-# #         }
-# #     }
-
-# #     buffer = ""
-# #     last_flush = time.time()
-
-# #     for message, metadata in chatbot.stream(
-# #         {
-# #             "messages": [
-# #                 HumanMessage(content=user_message)
-# #             ]
-# #         },
-# #         config=config,
-# #         stream_mode="messages",
-# #     ):
-# #         if not message.content:
-# #             continue
-
-# #         buffer += message.content
-
-# #         # Send chunks smoothly every ~30ms
-# #         if time.time() - last_flush >= 0.03:
-# #             yield buffer
-# #             buffer = ""
-# #             last_flush = time.time()
-
-# #     # Send anything remaining
-# #     if buffer:
-# #         yield buffer
-
-
-# def get_thread_messages(thread_id: str):
-#     """
-#     Get the saved messages for a specific LangGraph thread.
-#     """
-#     config = {
-#         "configurable": {
-#             "thread_id": thread_id
-#         }
-#     }
-
-#     state = chatbot.get_state(config)
-
-#     if not state or not state.values:
-#         return []
-
-#     messages = state.values.get("messages", [])
-
-#     return [
-#         {
-#             "role": "user" if message.type == "human" else "assistant",
-#             "content": message.content
-#         }
-#         for message in messages
-#         if message.type in ["human", "ai"]
-#     ]
-
-
-# def retrieve_all_threads():
-#     all_threads = set()
-#     for checkpoint in checkpointer.list(None):
-#         all_threads.add(checkpoint.config['configurable']['thread_id'])
-
-#     return list(all_threads)
-
 
 
 
 import os
 import time
 import sqlite3
+import tempfile
 import requests
 
-from typing import TypedDict, Annotated
+from typing import TypedDict, Annotated, Any, Dict, List
 
 from dotenv import load_dotenv
 
-from langchain_core.messages import (
-    BaseMessage,
-    HumanMessage,
-)
-
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.tools import tool
+from langchain_core.runnables import RunnableConfig
+
 from langchain_groq import ChatGroq
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from langchain_community.document_loaders import PyPDFLoader
 from langchain_community.tools import DuckDuckGoSearchRun
+from langchain_community.vectorstores import FAISS
 
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import StateGraph, START
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 
-# -----------------------------
-# 1. Environment Variables
-# -----------------------------
+# ==========================================================
+# 1. ENVIRONMENT
+# ==========================================================
 
 load_dotenv()
 
 if not os.getenv("GROQ_API_KEY"):
-    raise EnvironmentError("GROQ_API_KEY is not set.")
+    raise EnvironmentError("GROQ_API_KEY is missing in .env")
 
-# -----------------------------
-# 2. LLM
-# -----------------------------
+if not os.getenv("ALPHA_VANTAGE_API_KEY"):
+    print("Warning: ALPHA_VANTAGE_API_KEY is missing (stock tool will return an error).")
+
+
+# ==========================================================
+# 2. LLM AND EMBEDDINGS
+# ==========================================================
 
 llm = ChatGroq(
     model="openai/gpt-oss-120b",
-    temperature=0
+    temperature=0,
+    max_tokens=1024,
+)
+
+embeddings = HuggingFaceEmbeddings(
+    model_name="sentence-transformers/all-MiniLM-L6-v2",
+    model_kwargs={"device": "cpu"},
+    encode_kwargs={"normalize_embeddings": True},
+)
+
+splitter = RecursiveCharacterTextSplitter(
+    chunk_size=700,
+    chunk_overlap=100,
+    separators=["\n\n", "\n", " ", ""],
 )
 
 
-# -----------------------------
-# 3. Tools
-# -----------------------------
+# ==========================================================
+# 3. PER-THREAD PDF STORE (in memory)
+# ==========================================================
 
-# DuckDuckGo Search Tool
-search_tool = DuckDuckGoSearchRun(
-    region="us-en"
-)
+_THREAD_STORES: Dict[str, Any] = {}           # thread_id -> FAISS store
+_THREAD_CHUNKS: Dict[str, List[Any]] = {}     # thread_id -> all chunks
+_THREAD_INFO: Dict[str, List[dict]] = {}      # thread_id -> [{name, pages, chunks}]
 
 
-# Calculator Tool
-@tool
-def calculator(
-    first_num: float,
-    second_num: float,
-    operation: str
-) -> dict:
-    """
-    Perform basic arithmetic operations.
+def ingest_pdf(file_bytes: bytes, filename: str, thread_id: str) -> dict:
+    """Index a PDF for one conversation. Argument order: (bytes, filename, thread_id)."""
 
-    Supported operations:
-    add, sub, mul, div
-    """
+    if not file_bytes:
+        raise ValueError("No PDF file received.")
+
+    thread_id = str(thread_id)
+
+    # Already indexed in this chat? Return the existing info.
+    for info in _THREAD_INFO.get(thread_id, []):
+        if info["name"] == filename:
+            return {"pages": info["pages"], "chunks": info["chunks"]}
+
+    temp_path = None
 
     try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+            tmp.write(file_bytes)
+            temp_path = tmp.name
 
+        pages = PyPDFLoader(temp_path).load()
+
+        if not pages:
+            raise ValueError("No readable content found in PDF.")
+
+        for page in pages:
+            page.metadata["source"] = filename
+
+        chunks = splitter.split_documents(pages)
+
+        if not chunks:
+            raise ValueError("PDF has no extractable text (it may be a scanned PDF).")
+
+        if thread_id in _THREAD_STORES:
+            _THREAD_STORES[thread_id].add_documents(chunks)
+        else:
+            _THREAD_STORES[thread_id] = FAISS.from_documents(chunks, embeddings)
+
+        _THREAD_CHUNKS.setdefault(thread_id, []).extend(chunks)
+        _THREAD_INFO.setdefault(thread_id, []).append(
+            {"name": filename, "pages": len(pages), "chunks": len(chunks)}
+        )
+
+        return {"pages": len(pages), "chunks": len(chunks)}
+
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+def thread_has_document(thread_id: str) -> bool:
+    return str(thread_id) in _THREAD_STORES
+
+
+def thread_documents(thread_id: str) -> List[dict]:
+    return list(_THREAD_INFO.get(str(thread_id), []))
+
+
+def thread_files(thread_id: str) -> List[str]:
+    return [d["name"] for d in thread_documents(thread_id)]
+
+
+def _sample_overview(thread_id: str, max_chunks: int = 5):
+    """Evenly spaced chunks across the whole document, for summaries."""
+    chunks = _THREAD_CHUNKS.get(str(thread_id), [])
+
+    if len(chunks) <= max_chunks:
+        return chunks
+
+    step = len(chunks) / max_chunks
+    return [chunks[int(i * step)] for i in range(max_chunks)]
+
+
+# ==========================================================
+# 4. TOOLS
+# ==========================================================
+
+search_tool = DuckDuckGoSearchRun(region="us-en")
+
+
+@tool
+def calculator(first_num: float, second_num: float, operation: str) -> dict:
+    """
+    Perform basic arithmetic.
+    Supported operations: add, sub, mul, div
+    """
+    try:
         if operation == "add":
             result = first_num + second_num
-
         elif operation == "sub":
             result = first_num - second_num
-
         elif operation == "mul":
             result = first_num * second_num
-
         elif operation == "div":
-
             if second_num == 0:
-                return {
-                    "error": "Division by zero is not allowed"
-                }
-
+                return {"error": "Division by zero is not allowed."}
             result = first_num / second_num
-
         else:
-            return {
-                "error": f"Unsupported operation: {operation}"
-            }
+            return {"error": f"Unsupported operation: {operation}"}
 
         return {
             "first_num": first_num,
             "second_num": second_num,
             "operation": operation,
-            "result": result
+            "result": result,
         }
-
     except Exception as e:
         return {"error": str(e)}
 
 
-# Stock Price Tool
 @tool
 def get_stock_price(symbol: str) -> dict:
     """
     Fetch the latest stock quote using Alpha Vantage.
-    Requires ALPHA_VANTAGE_API_KEY in the .env file.
+    Examples: AAPL, IBM, TSLA.
     """
-
     api_key = os.getenv("ALPHA_VANTAGE_API_KEY")
 
     if not api_key:
         return {"error": "Alpha Vantage API key is missing."}
 
     try:
-
         response = requests.get(
             "https://www.alphavantage.co/query",
             params={
                 "function": "GLOBAL_QUOTE",
-                "symbol": symbol,
-                "apikey": api_key
+                "symbol": symbol.upper(),
+                "apikey": api_key,
             },
-            timeout=15
+            timeout=15,
         )
-
         response.raise_for_status()
+        data = response.json()
 
-        return response.json()
+        for key in ("Error Message", "Note", "Information"):
+            if key in data:
+                return {"error": data[key]}
 
+        quote = data.get("Global Quote", {})
+
+        if not quote:
+            return {"error": "No stock data returned."}
+
+        return {
+            "symbol": quote.get("01. symbol"),
+            "price": quote.get("05. price"),
+            "change": quote.get("09. change"),
+            "change_percent": quote.get("10. change percent"),
+            "latest_trading_day": quote.get("07. latest trading day"),
+        }
     except requests.RequestException as e:
         return {"error": str(e)}
 
 
-# Register all tools
-tools = [
-    search_tool,
-    get_stock_price,
-    calculator
-]
+@tool
+def rag_tool(
+    query: str,
+    config: RunnableConfig,
+    summarize: bool = False,
+    page: int = 0,
+) -> dict:
+    """
+    Search the PDF(s) uploaded in this conversation.
+    - Normal question: pass the question as query.
+    - Summary of the whole document: set summarize=True.
+    - A specific page (e.g. "summarize page 3"): set page=3.
+    """
+    thread_id = str(config.get("configurable", {}).get("thread_id", ""))
 
-# Bind tools to LLM
+    print(f"[RAG] thread={thread_id[:8]} summarize={summarize} page={page} query={query!r}")
+
+    store = _THREAD_STORES.get(thread_id)
+
+    if store is None:
+        return {"error": "No PDF indexed for this conversation. Ask the user to upload one."}
+
+    try:
+        if page and page > 0:
+            docs = [
+                c for c in _THREAD_CHUNKS.get(thread_id, [])
+                if c.metadata.get("page") == page - 1
+            ][:4]
+        elif summarize:
+            docs = _sample_overview(thread_id, max_chunks=5)
+        else:
+            docs = store.max_marginal_relevance_search(query, k=3, fetch_k=15)
+
+        if not docs:
+            return {"message": "No matching content found in the PDF.", "query": query}
+
+        return {
+            "results": [
+                {
+                    "text": d.page_content[:700],
+                    "source": d.metadata.get("source"),
+                    "page": d.metadata.get("page", 0) + 1,
+                }
+                for d in docs
+            ]
+        }
+    except Exception as e:
+        return {"error": str(e), "query": query}
+
+
+# ==========================================================
+# 5. REGISTER TOOLS
+# ==========================================================
+
+tools = [search_tool, get_stock_price, calculator, rag_tool]
 llm_with_tools = llm.bind_tools(tools)
 
 
-# -----------------------------
-# 4. State Definition
-# -----------------------------
+# ==========================================================
+# 6. STATE
+# ==========================================================
 
 class ChatState(TypedDict):
+    messages: Annotated[list[BaseMessage], add_messages]
 
-    messages: Annotated[
-        list[BaseMessage],
-        add_messages
+
+# ==========================================================
+# 7. CONTEXT BUILDER (keeps token usage low, never drops the current turn)
+# ==========================================================
+
+def build_context(messages, history_char_budget: int = 3000):
+    """
+    Keeps the CURRENT turn (last human message onward) fully intact.
+    Older history is reduced to plain human/assistant text and trimmed
+    to a character budget.
+    """
+    human_idx = [i for i, m in enumerate(messages) if m.type == "human"]
+
+    if not human_idx:
+        return list(messages)
+
+    start = human_idx[-1]
+    history, current = messages[:start], messages[start:]
+
+    slim = [
+        m for m in history
+        if m.type == "human"
+        or (m.type == "ai" and m.content and not getattr(m, "tool_calls", None))
     ]
 
+    kept, used = [], 0
 
-# -----------------------------
-# 5. Chat Node
-# -----------------------------
+    for m in reversed(slim):
+        size = len(str(m.content))
+        if used + size > history_char_budget:
+            break
+        kept.append(m)
+        used += size
 
-def chat_node(state: ChatState) -> dict:
-    """
-    LLM decides whether to answer
-    or call a tool.
-    """
+    kept.reverse()
 
-    messages = state["messages"]
+    while kept and kept[0].type != "human":
+        kept.pop(0)
 
-    response = llm_with_tools.invoke(messages)
-
-    return {
-        "messages": [response]
-    }
+    return kept + list(current)
 
 
-# -----------------------------
-# 6. SQLite Checkpointer
-# -----------------------------
+# ==========================================================
+# 8. CHAT NODE
+# ==========================================================
 
-conn = sqlite3.connect(
-    database="chatbot.db",
-    check_same_thread=False
-)
+BASE_PROMPT = """You are an intelligent Agentic AI assistant.
 
+Tools:
+- DuckDuckGo search: current web information.
+- calculator: ALWAYS use for arithmetic.
+- get_stock_price: ALWAYS use for stock quotes; never invent prices.
+- rag_tool: search the user's uploaded PDF(s).
+
+Rules:
+- Use tools whenever appropriate and never pretend to have used a tool.
+- For general knowledge questions, answer directly.
+- Always answer the user's latest message directly. Do not just greet them."""
+
+PDF_PROMPT = """
+
+The user HAS uploaded these documents in this chat: {files}.
+- For ANY question about the document, call rag_tool first.
+- For a summary of the whole document, call rag_tool with summarize=True.
+- For a specific page, call rag_tool with page=N (for example page=3).
+- Answer ONLY from the retrieved results and mention page numbers.
+- If the results do not contain the answer, say so clearly.
+- Never say the document is unavailable."""
+
+NO_PDF_PROMPT = """
+
+No PDF is uploaded in this chat. If the user asks about a document,
+ask them to upload one from the sidebar."""
+
+
+def chat_node(state: ChatState, config: RunnableConfig) -> dict:
+    thread_id = str(config.get("configurable", {}).get("thread_id", ""))
+
+    system_text = BASE_PROMPT
+
+    if thread_has_document(thread_id):
+        system_text += PDF_PROMPT.format(files=", ".join(thread_files(thread_id)))
+    else:
+        system_text += NO_PDF_PROMPT
+
+    messages = [SystemMessage(content=system_text), *build_context(state["messages"])]
+
+    print(f"[CHAT] thread={thread_id[:8]} messages_sent={len(messages)}")
+
+    response = llm_with_tools.invoke(messages, config=config)
+
+    if response.tool_calls:
+        print("[CHAT] tool calls:", [c["name"] for c in response.tool_calls])
+
+    return {"messages": [response]}
+
+
+# ==========================================================
+# 9. TOOL NODE
+# ==========================================================
+
+tool_node = ToolNode(tools)
+
+
+# ==========================================================
+# 10. SQLITE CHECKPOINTER
+# ==========================================================
+
+conn = sqlite3.connect(database="chatbot.db", check_same_thread=False)
 checkpointer = SqliteSaver(conn=conn)
-
-# Initialize SQLite checkpoint tables
 checkpointer.setup()
 
 
-# -----------------------------
-# 7. Build LangGraph
-# -----------------------------
+# ==========================================================
+# 11. GRAPH
+# ==========================================================
 
 graph = StateGraph(ChatState)
-
 graph.add_node("chat_node", chat_node)
-graph.add_node("tools", ToolNode(tools))
-
+graph.add_node("tools", tool_node)
 graph.add_edge(START, "chat_node")
-
-# Decide whether to call a tool or finish
-graph.add_conditional_edges(
-    "chat_node",
-    tools_condition
-)
-
-# Return tool result to LLM
+graph.add_conditional_edges("chat_node", tools_condition)
 graph.add_edge("tools", "chat_node")
 
-
-# Compile graph with persistent memory
-chatbot = graph.compile(
-    checkpointer=checkpointer
-)
+chatbot = graph.compile(checkpointer=checkpointer)
 
 
-# -----------------------------
-# 8. Thread Configuration
-# -----------------------------
+# ==========================================================
+# 12. CONFIG
+# ==========================================================
 
 def get_config(thread_id: str):
-
     return {
-        "configurable": {
-            "thread_id": thread_id
-        },
-        "metadata": {
-            "thread_id": thread_id
-        },
-        "run_name": "chat_turn"
+        "configurable": {"thread_id": str(thread_id)},
+        "metadata": {"thread_id": str(thread_id)},
+        "run_name": "chat_turn",
     }
 
 
-# -----------------------------
-# 9. Streaming AI Response
-# -----------------------------
+# ==========================================================
+# 13. STREAMING
+# ==========================================================
 
-def stream_ai_response(
-    user_message: str,
-    thread_id: str
-):
-    """
-    Stream the final LLM response for a conversation.
-
-    Tool calls are handled internally by LangGraph.
-    """
-
+def stream_ai_response(user_message: str, thread_id: str):
     config = get_config(thread_id)
 
     buffer = ""
     last_flush = time.time()
 
     for message, metadata in chatbot.stream(
-        {
-            "messages": [
-                HumanMessage(content=user_message)
-            ]
-        },
+        {"messages": [HumanMessage(content=user_message)]},
         config=config,
-        stream_mode="messages"
+        stream_mode="messages",
     ):
-
-        # Only stream messages generated by the LLM node
         if metadata.get("langgraph_node") != "chat_node":
-            continue
-
-        # Ignore non-AI messages
-        if getattr(message, "type", None) not in (
-            "ai",
-            "AIMessageChunk"
-        ):
             continue
 
         content = message.content
 
-        # Handle normal text responses
         if isinstance(content, str):
             text_chunk = content
-
-        # Handle block-based content
         elif isinstance(content, list):
             text_chunk = "".join(
-                block.get("text", "")
-                for block in content
-                if isinstance(block, dict)
-                and block.get("type") == "text"
+                b.get("text", "")
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text"
             )
-
         else:
             continue
 
@@ -550,79 +471,64 @@ def stream_ai_response(
 
         buffer += text_chunk
 
-        # Flush approximately every 30ms
         if time.time() - last_flush >= 0.03:
-
             yield buffer
-
             buffer = ""
             last_flush = time.time()
 
-    # Yield remaining content
     if buffer:
         yield buffer
 
 
-# -----------------------------
-# 10. Get Conversation History
-# -----------------------------
+# ==========================================================
+# 14. HISTORY
+# ==========================================================
 
 def get_thread_messages(thread_id: str):
-    """
-    Retrieve all saved messages
-    for a particular conversation.
-    """
-
-    config = get_config(thread_id)
-
-    state = chatbot.get_state(config)
+    state = chatbot.get_state(get_config(thread_id))
 
     if not state or not state.values:
         return []
 
-    messages = state.values.get(
-        "messages",
-        []
-    )
-
     history = []
 
-    for message in messages:
-
-        if message.type not in ["human", "ai"]:
+    for message in state.values.get("messages", []):
+        if message.type not in ("human", "ai"):
             continue
 
-        history.append({
-            "role": (
-                "user"
-                if message.type == "human"
-                else "assistant"
-            ),
-            "content": message.content
-        })
+        content = message.content
+
+        if isinstance(content, list):
+            content = "".join(
+                b.get("text", "")
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text"
+            )
+
+        # Skip tool-call turns with no visible text
+        if not content or not str(content).strip():
+            continue
+
+        history.append(
+            {
+                "role": "user" if message.type == "human" else "assistant",
+                "content": content,
+            }
+        )
 
     return history
 
 
-# -----------------------------
-# 11. Retrieve All Threads
-# -----------------------------
+# ==========================================================
+# 15. THREADS
+# ==========================================================
 
 def retrieve_all_threads():
-    """
-    Retrieve all unique conversation IDs
-    stored in SQLite.
-    """
-
     all_threads = set()
 
     for checkpoint in checkpointer.list(None):
-
-        thread_id = checkpoint.config.get(
-            "configurable", {}
-        ).get("thread_id")
-
-        if thread_id:
-            all_threads.add(thread_id)
+        tid = checkpoint.config.get("configurable", {}).get("thread_id")
+        if tid:
+            all_threads.add(tid)
 
     return list(all_threads)

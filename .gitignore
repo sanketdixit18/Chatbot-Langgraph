@@ -22,3 +22,10 @@ venv/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+*.db-shm
+*.db-wal
+
+
+Blockchain.pdf
