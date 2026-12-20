@@ -12,3 +12,5 @@ requests==2.34.2
 streamlit==1.64.0
 sentence-transformers
 langchain-huggingface
+langchain-community
+ddgs
