@@ -347,6 +347,7 @@
 #             st.error(f"Something went wrong talking to the chatbot: {exc}")
 
 
+
 import html
 import os
 import uuid
@@ -373,7 +374,6 @@ for secret_name in ("GROQ_API_KEY", "ALPHA_VANTAGE_API_KEY", "GROQ_MODEL"):
 from chatbot import (  # noqa: E402
     get_thread_messages,
     ingest_pdf,
-    retrieve_all_threads,
     stream_ai_response,
     thread_documents,
 )
@@ -439,16 +439,16 @@ def get_active_conversation():
     return next((c for c in st.session_state.conversations if c["thread_id"] == active_id), None)
 
 
+# IMPORTANT: Do not load retrieve_all_threads() here.
+# The SQLite checkpoint database is shared by the server process. Loading every
+# thread would expose one visitor's conversations to other visitors.
+#
+# Each Streamlit browser session starts with its own random conversation ID.
+# Streamlit session_state keeps this visitor's conversation list isolated.
 if "conversations" not in st.session_state:
-    conversations = [
-        create_conversation(thread_id, get_thread_messages(thread_id))
-        for thread_id in retrieve_all_threads()
-    ]
-    conversations.sort(key=lambda item: len(item["messages"]), reverse=True)
-    if not conversations:
-        conversations = [create_conversation(str(uuid.uuid4()))]
-    st.session_state.conversations = conversations
-    st.session_state.active_thread_id = conversations[0]["thread_id"]
+    first_thread_id = str(uuid.uuid4())
+    st.session_state.conversations = [create_conversation(first_thread_id)]
+    st.session_state.active_thread_id = first_thread_id
 
 st.session_state.setdefault("uploader_key", 0)
 st.session_state.setdefault("pending_prompt", None)
