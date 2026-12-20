@@ -1,6 +1,10 @@
+
 streamlit>=1.36
 langgraph>=0.2
 langchain>=0.2
 langchain-core>=0.2
 langchain-groq>=0.1
+langchain-huggingface
+sentence-transformers
 python-dotenv>=1.0
+faiss-cpu
