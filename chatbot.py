@@ -534,14 +534,6 @@
 #     return list(all_threads)
 
 
-"""LangGraph chatbot backend for Streamlit.
-
-PDF indexes and the SQLite checkpoint database are stored under ./data.
-On Streamlit Community Cloud this storage is writable but ephemeral: it can be
-reset when the app is rebuilt/restarted. Use external persistent storage for
-long-term production persistence.
-"""
-
 import hashlib
 import json
 import os
@@ -549,6 +541,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import re
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, TypedDict
 
@@ -1009,3 +1002,65 @@ def retrieve_all_threads() -> List[str]:
         if thread_id:
             thread_ids.add(str(thread_id))
     return list(thread_ids)
+
+
+def explain_error(exc: Exception):
+    """
+    Convert any exception into (level, friendly_message).
+    level is "warning" or "error".
+    """
+    raw = str(exc)
+    low = raw.lower()
+
+    wait = re.search(r"try again in ([0-9hms\.]+)", raw)
+    wait_txt = f" Try again in about {wait.group(1)}." if wait else ""
+
+    # Daily request cap (what you just hit)
+    if "requests per day" in low or "(rpd)" in low:
+        return (
+            "warning",
+            "⏳ The free daily request limit for this AI model has been reached."
+            f"{wait_txt} Please try again a little later.",
+        )
+
+    # Per-minute token cap or too-large request
+    if "tokens per minute" in low or "(tpm)" in low or "413" in low:
+        return (
+            "warning",
+            "⏳ Too many tokens were used in a short time. "
+            "Please wait about a minute and try again.",
+        )
+
+    # Any other rate limit
+    if "429" in low or "rate_limit" in low or "rate limit" in low:
+        return (
+            "warning",
+            f"⏳ The AI service is busy right now.{wait_txt} Please try again shortly.",
+        )
+
+    # Bad or missing API key
+    if "401" in low or "invalid api key" in low or "authentication" in low:
+        return (
+            "error",
+            "🔑 The AI service rejected the API key. Please check GROQ_API_KEY in the app settings.",
+        )
+
+    # Network problems
+    if any(k in low for k in ("connection", "timeout", "timed out", "unreachable", "ssl")):
+        return (
+            "warning",
+            "🌐 Could not reach the AI service. Check your connection and try again.",
+        )
+
+    # Service-side problems
+    if any(k in low for k in ("500", "502", "503", "504", "overloaded", "unavailable")):
+        return (
+            "warning",
+            "🛠️ The AI service is having trouble right now. Please try again in a moment.",
+        )
+
+    # Anything else
+    return (
+        "error",
+        "😕 Something went wrong while generating a reply. Please try again.",
+    )

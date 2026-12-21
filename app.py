@@ -376,6 +376,8 @@ from chatbot import (  # noqa: E402
     ingest_pdf,
     stream_ai_response,
     thread_documents,
+    explain_error,
+    
 )
 
 
@@ -438,6 +440,14 @@ def get_active_conversation():
     active_id = st.session_state.active_thread_id
     return next((c for c in st.session_state.conversations if c["thread_id"] == active_id), None)
 
+def show_friendly_error(exc: Exception) -> None:
+    print(f"[ERROR] {type(exc).__name__}: {exc}")  # full details go to the logs only
+    level, message = explain_error(exc)
+    if level == "warning":
+        st.warning(message)
+    else:
+        st.error(message)
+
 
 # IMPORTANT: Do not load retrieve_all_threads() here.
 # The SQLite checkpoint database is shared by the server process. Loading every
@@ -493,7 +503,8 @@ with st.sidebar:
                 else:
                     successful += 1
             except Exception as exc:
-                errors.append(f"{uploaded.name}: {exc}")
+                print(f"[INDEX ERROR] {uploaded.name}: {exc}")
+                errors.append(f"Could not index {uploaded.name}. Please check that it is a valid, text-based PDF and try again.")
             progress.progress((index + 1) / len(uploaded_files), text=f"Processed {index + 1}/{len(uploaded_files)}")
 
         progress.empty()
@@ -604,7 +615,7 @@ if user_input:
         try:
             st.write_stream(stream_ai_response(user_input, thread_id))
         except Exception as exc:
-            st.error(f"Something went wrong talking to the chatbot: {exc}")
+            show_friendly_error(exc)
 
     # Refresh messages from LangGraph checkpoint after the run completes.
     active["messages"] = get_thread_messages(thread_id)
