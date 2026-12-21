@@ -590,8 +590,15 @@ _THREAD_INFO: Dict[str, List[dict]] = {}
 # -----------------------------------------------------------------------------
 # Models
 # -----------------------------------------------------------------------------
+# llm = ChatGroq(
+#     model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+#     temperature=0,
+#     max_tokens=1200,
+#     api_key=GROQ_API_KEY,
+# )
+
 llm = ChatGroq(
-    model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+    model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
     temperature=0,
     max_tokens=1200,
     api_key=GROQ_API_KEY,
